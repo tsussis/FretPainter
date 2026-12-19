@@ -43,6 +43,7 @@ The top half shows everything as guitar tab, with bend arrows, vibrato squiggles
 * Inside a DAW the pattern follows the DAW's transport and tempo, and loops every 1–16 bars.
 * You can also **play it live from a MIDI keyboard**: notes go to the string a guitarist would use, the pitch wheel bends, and the mod wheel adds vibrato.
 * Amp section: Gain, Bass, Mids, Treble, Echo (tempo-synced), Reverb, Master, plus pick tone, sustain and **Humanize** (tiny timing and velocity variations so it doesn't sound robotic). All knobs can be automated from the DAW.
+* **Sound** menu: real recorded notes (Sampled) or the pure physical model (Modelled).
 * **Guitar** and **Pickup** menus: choose one of four modelled electric guitars and its pickup-selector position (see below).
 
 ![Playing](docs/images/playing.png)
@@ -64,7 +65,22 @@ The top half shows everything as guitar tab, with bend arrows, vibrato squiggles
 
 ## How the sound works
 
-There are no samples. Each of the six strings is a **physical model** (an extended Karplus-Strong string). A short "pick" burst travels around a tuned delay line, losing high frequencies each pass the way a real string does. Bends, slides and vibrato change the string's length while it vibrates, so they glide naturally instead of re-triggering, and hammer-ons keep the string ringing. The signal then goes through a modelled pickup, a tube-style drive stage (oversampled), a 3-band tone stack, a speaker-cabinet filter, echo and reverb.
+FretPainter has two sound engines; pick one in the **Sound** menu.
+
+**Sampled (default): real recordings.** Every note you hear is a real electric guitar note, recorded straight from the guitar (no amp). The set covers each string at two dynamics, with up to four takes of every note, so repeated notes never sound copy-pasted. FretPainter picks the take that a guitarist would actually play:
+* it uses the same string where possible,
+* soft or normal picking follows the velocity,
+* it never plays the same take twice in a row.
+
+Bends, vibrato, slides and hammer-ons change the playback speed while the note keeps ringing, so they glide like a real string instead of re-triggering. Palm mutes, the Pick and Sustain knobs, release thumps and slide scrapes are all applied on top. Dead notes and harmonics use the physical model, which does those well.
+
+The recordings come from one guitar's bridge humbucker, so FretPainter **re-voices** them for the guitar and pickup you pick:
+* It undoes the recording pickup's position filter and applies the selected pickup's, recalculated for every note and fret.
+* It also swaps the recording pickup's electrical resonance for the selected one's.
+
+That is how one set of recordings becomes a neck single-coil, a Tele bridge or a humbucker. The samples are public domain (CC0) from the [FreePats](https://github.com/freepats/electric-guitar-FSBS-direct) project; see [Resources/samples](Resources/samples/README.md).
+
+**Modelled: a pure physical model.** There are no samples here. Each of the six strings is a **physical model** (an extended Karplus-Strong string). A short "pick" burst travels around a tuned delay line, losing high frequencies each pass the way a real string does. Bends, slides and vibrato change the string's length while it vibrates, so they glide naturally instead of re-triggering, and hammer-ons keep the string ringing. The signal then goes through a modelled pickup, a tube-style drive stage (oversampled), a 3-band tone stack, a speaker-cabinet filter, echo and reverb.
 
 ### The guitars
 
@@ -86,7 +102,7 @@ What is modelled for each guitar:
 * **Neck and body.** Sustain and tone differ per guitar, and each neck has a "dead spot" where notes die faster. The semi-hollow adds body resonances.
 * **Noises.** Pick attack, fret-hand release thumps, and the scrape of a finger sliding on a wound string.
 
-> Honest note: physical modelling gives very expressive bends and legato, but it isn't yet as realistic as a multi-gigabyte sampled library. The engine is built so a sampled string layer can be added later without changing anything you've written (see roadmap).
+> Honest note: the sampled engine is far more realistic than the model, but it is one recorded guitar re-voiced, not four separately recorded instruments. Commercial libraries also record every technique (real slides, hammer-ons, palm mutes) and many more takes. Its samples use about 70 MB of memory, shared between all FretPainter instances in a project.
 
 ---
 
@@ -112,9 +128,12 @@ Source/
   PluginProcessor.*   the part the DAW talks to: audio, MIDI, saving/loading
   PluginEditor.*      the window that holds all the panels
   model/              the song data (notes, strums, techniques) + music theory (chords, scales)
-  dsp/                the sound: StringVoice (one string), GuitarEngine (6 strings + timing), AmpSim
+  dsp/                the sound: StringVoice (modelled string), SampleLibrary + SampleVoice (recorded notes),
+                      GuitarModels (the 4 guitars), GuitarEngine (6 strings + timing), AmpSim
   ui/                 FretboardView, TabView, ToolPanel, HeaderBar, AmpPanel, theme
+Resources/samples/    the recorded guitar notes (CC0), compiled into the plugin
 tools/RenderTool.cpp  developer tool: renders audio / screenshots without a DAW
+tools/prepare_samples.py  turns the original recordings into Resources/samples
 docs/                 install guide, git guide, screenshots, demo audio
 ```
 
@@ -122,7 +141,8 @@ docs/                 install guide, git guide, screenshots, demo audio
 
 ## Roadmap ideas
 - [ ] Drag the pattern out as a MIDI file / multiple patterns per song (song mode)
-- [ ] Sampled string layer for even more realism (acoustic, clean electric, distorted)
+- [x] Sampled string layer (clean electric DI, re-voiced per guitar and pickup)
+- [ ] More sample sets: recorded techniques (slides, palm mutes, hammer-ons), acoustic, nylon
 - [ ] Acoustic guitar body model, 7-string and bass models
 - [ ] Tapping, tremolo picking, whammy-bar dives, rakes, let-ring
 - [ ] Import / export Guitar Pro and MusicXML tabs

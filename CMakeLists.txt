@@ -48,6 +48,7 @@ target_sources(FretPainter PRIVATE
     Source/model/Song.cpp
     Source/model/Theory.cpp
     Source/dsp/GuitarEngine.cpp
+    Source/dsp/SampleLibrary.cpp
     Source/dsp/AmpSim.cpp
     Source/ui/EditorContext.cpp
     Source/ui/TabView.cpp
@@ -58,6 +59,15 @@ target_sources(FretPainter PRIVATE
 
 target_include_directories(FretPainter PRIVATE Source)
 
+# The recorded guitar notes (FreePats "Electric Guitar FSBS", CC0 public domain), compiled
+# into the plugin so there is nothing extra to install. Made by tools/prepare_samples.py.
+file(GLOB FP_SAMPLE_FILES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Resources/samples/*.ogg)
+juce_add_binary_data(FretPainterSamples
+    HEADER_NAME FretPainterSamples.h
+    NAMESPACE   FretPainterSamples
+    SOURCES     ${FP_SAMPLE_FILES})
+set_target_properties(FretPainterSamples PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 target_compile_definitions(FretPainter PUBLIC
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
@@ -67,6 +77,7 @@ target_link_libraries(FretPainter
     PRIVATE
         juce::juce_audio_utils
         juce::juce_dsp
+        FretPainterSamples
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags

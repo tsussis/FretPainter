@@ -13,6 +13,23 @@ float smoothStep (float x) noexcept
 
 float midiToHz (float midi) noexcept { return 440.0f * std::exp2 ((midi - 69.0f) / 12.0f); }
 
+/** Bilinear transform of H(s) = (b2 s^2 + b1 s + b0) / (a2 s^2 + a1 s + a0), pre-warped at wWarp rad/s. */
+Biquad analogToDigital (double b2, double b1, double b0, double a2, double a1, double a0, double wWarp, double sr)
+{
+    const double K = wWarp / std::tan (juce::jmin (3.0, wWarp / (2.0 * sr)));
+    const double d = a2 * K * K + a1 * K + a0;
+    Biquad q;
+    q.b0 = (float) ((b2 * K * K + b1 * K + b0) / d);
+    q.b1 = (float) (2.0 * (b0 - b2 * K * K) / d);
+    q.b2 = (float) ((b2 * K * K - b1 * K + b0) / d);
+    q.a1 = (float) (2.0 * (a0 - a2 * K * K) / d);
+    q.a2 = (float) ((a2 * K * K - a1 * K + a0) / d);
+    return q;
+}
+
+// How loud the recorded notes are next to the model, so switching between them keeps the level.
+constexpr float kSampleGain = 0.22f;
+
 /** Natural harmonics only exist at certain frets; returns the frequency multiple of the open string. */
 float naturalHarmonicMultiple (int fret) noexcept
 {
@@ -34,6 +51,7 @@ void GuitarEngine::prepare (double sampleRate, int)
     for (auto& s : strings)
     {
         s.voice.prepare (sampleRate);
+        s.sampler.prepare (sampleRate);
         s.held = false;
     }
     pending.clear();
@@ -41,6 +59,18 @@ void GuitarEngine::prepare (double sampleRate, int)
     configuredGuitar = configuredPickup = -1;
     pickupCircuit.reset();
     for (auto& b : bodyModes) b.reset();
+
+    // The recordings already carry their own pickup's resonance (a bridge humbucker into an
+    // audio interface: about 3.8 H, 8.2 kOhm, 400 pF with the cable, 111 kOhm load). This
+    // filter flattens it, so the selected guitar's circuit can be applied instead. Above
+    // 9 kHz it rolls off, so it never boosts hiss.
+    {
+        const double L = 3.8, R = 8200.0, C = 400.0e-12, Rl = 111.0e3;
+        const double A2 = L * C, A1 = L / Rl + R * C, A0 = 1.0 + R / Rl;
+        const double wr = juce::MathConstants<double>::twoPi * juce::jmin (9000.0, 0.4 * sr);
+        sourceInverse = analogToDigital (A2 / A0, A1 / A0, 1.0, 1.0 / (wr * wr), std::sqrt (2.0) / wr, 1.0,
+                                         std::sqrt (A0 / A2), sr);
+    }
     clock = 0;
     wasPlaying = false;
     for (int i = 0; i < kNumStrings; ++i)
@@ -61,12 +91,13 @@ void GuitarEngine::addEvent (const PlayEvent& e)
 void GuitarEngine::releaseString (StringState& s, bool withNoise)
 {
     // the fretting finger lifting off makes a faint thump / squeak
-    if (withNoise && s.held && ! s.palmMuted && s.voice.getLevel() > 0.002f)
+    if (withNoise && s.held && ! s.palmMuted && stringLevel (s) > 0.002f)
         s.voice.addNoise (0.004f + 0.004f * rng.nextFloat(), 600.0f + 700.0f * rng.nextFloat(), 0.03f);
     s.held = false;
     s.midiNote = -1;
     // finger lifts off: the string is damped quickly but not instantly
     s.voice.setDecay (0.08f, 0.55f);
+    s.sampler.release (s.palmMuted ? 0.12f : 0.25f);
 }
 
 void GuitarEngine::releaseAll (bool patternOnly)
@@ -392,7 +423,7 @@ void GuitarEngine::fire (const PlayEvent& e, const Song& song)
     auto& s = strings[(size_t) e.string];
     const auto& p = currentParams;
 
-    const bool ringing = s.held || s.voice.getLevel() > 0.003f;
+    const bool ringing = s.held || stringLevel (s) > 0.003f;
     const bool legato = e.legato && ringing;
     const auto& model = models::get (p.guitar);
 
@@ -443,7 +474,45 @@ void GuitarEngine::fire (const PlayEvent& e, const Song& song)
     mat.detune = 0.0001f + 0.0003f * rng.nextFloat();
     s.voice.setMaterial (mat);
     s.currentSlide = s.lastSlide = 0.0f;
-    s.voice.setFrettedRatio (s.naturalHarmonic ? 1.0f : std::exp2 (-(float) e.fret / 12.0f));
+    s.frettedRatio = s.naturalHarmonic ? 1.0f : std::exp2 (-(float) e.fret / 12.0f);
+    s.voice.setFrettedRatio (s.frettedRatio);
+
+    // --- recorded notes: everything except dead notes and harmonics, which the model does well
+    if (p.sampled && ! e.dead && ! e.harmonic && library->isReady())
+    {
+        if (legato && s.sampler.isActive())
+        {
+            // hammer-on, pull-off or slide: the string keeps ringing and only the pitch changes
+            // (pitchOffset already follows the new fret); the finger landing makes a soft tap
+            s.voice.addNoise (0.006f, 900.0f, 0.008f);
+            return;
+        }
+        if (const auto* group = library->groupFor (e.string, (int) std::lround (s.baseMidi)))
+        {
+            const bool soft = e.velocity < 0.55f;
+            SampleString::Start st;
+            st.sample = library->choose (*group, soft, rng);
+            st.gain = soft ? 0.55f + 0.45f * e.velocity / 0.55f
+                           : 0.75f + 0.25f * (e.velocity - 0.55f) / 0.45f;
+            if (legato) st.gain *= 0.35f;   // a hammer-on from silence is quiet
+            // the recordings ring as long as the real guitar did; the Sustain knob and the
+            // guitar's own sustain shorten that
+            st.decayT60 = (3.0f + 40.0f * p.sustain * p.sustain) * juce::jmin (1.0f, model.sustain) * fretFactor;
+            for (float dead : model.deadSpotHz)
+                if (dead > 0 && std::abs (noteHz / dead - 1.0f) < 0.03f) st.decayT60 *= 0.4f;
+            st.lowpassHz = 2500.0f * std::exp2 (3.5f * p.tone);
+            if (e.palmMute)
+            {
+                st.decayT60 = 0.3f;
+                st.lowpassHz = st.lowpassHz2 = 600.0f + 900.0f * e.velocity;
+                st.gain *= 1.3f;
+            }
+            s.sampler.start (st);
+            s.voice.setDecay (0.03f, 0.6f);   // silence a model note that was ringing on this string
+            return;
+        }
+    }
+    s.sampler.release (0.03f);
 
     StringVoice::Pluck pl;
     pl.frequency    = midiToHz (s.baseMidi + pitchOffset (s)) * s.harmonicMult;
@@ -540,7 +609,7 @@ void GuitarEngine::process (float* out, int numSamples, const Song& song, const 
         while (fired < pending.size() && pending[fired].time <= clock)
             fire (pending[fired++], song);
 
-        float sum = 0.0f;
+        float sum = 0.0f, sampleSum = 0.0f;
         const bool updateScrape = --scrapeCountdown <= 0;
         if (updateScrape) scrapeCountdown = 32;
         for (auto& s : strings)
@@ -556,7 +625,8 @@ void GuitarEngine::process (float* out, int numSamples, const Song& song, const 
             }
             if (s.displayHold > 0) --s.displayHold;
 
-            s.voice.setFrequency (midiToHz (s.baseMidi + pitchOffset (s)) * s.harmonicMult);
+            const float hz = midiToHz (s.baseMidi + pitchOffset (s)) * s.harmonicMult;
+            s.voice.setFrequency (hz);
             if (updateScrape)
             {
                 // sliding along a wound string: a whistle whose pitch follows the slide speed
@@ -566,11 +636,17 @@ void GuitarEngine::process (float* out, int numSamples, const Song& song, const 
                 const float amount = s.held ? juce::jmin (0.02f, speed * 0.0012f) * (wound ? 1.0f : 0.25f) : 0.0f;
                 s.voice.setScrape (amount, 300.0f + 100.0f * speed);
                 if (! s.naturalHarmonic)
-                    s.voice.setFrettedRatio (std::exp2 (-((float) s.fret + s.currentSlide) / 12.0f));
+                {
+                    s.frettedRatio = std::exp2 (-((float) s.fret + s.currentSlide) / 12.0f);
+                    s.voice.setFrettedRatio (s.frettedRatio);
+                }
             }
             sum += s.voice.process (rng);
+            const auto str = (size_t) (&s - strings.data());
+            s.sampler.setTarget (hz, stringTaps[str], s.frettedRatio);
+            sampleSum += s.sampler.process();
         }
-        out[i] = processOutput (sum * 0.45f);
+        out[i] = processOutput (sum * 0.45f + sourceInverse.process (sampleSum) * kSampleGain);
         ++clock;
     }
     pending.erase (pending.begin(), pending.begin() + (std::ptrdiff_t) fired);
@@ -578,7 +654,7 @@ void GuitarEngine::process (float* out, int numSamples, const Song& song, const 
     for (int i = 0; i < kNumStrings; ++i)
     {
         auto& s = strings[(size_t) i];
-        const float lvl = s.voice.getLevel();
+        const float lvl = stringLevel (s);
         const bool visible = s.held || s.displayHold > 0 || lvl > 0.004f;
         displayFret[(size_t) i]  = visible ? s.fret : -1;
         displayBend[(size_t) i]  = s.currentBend;

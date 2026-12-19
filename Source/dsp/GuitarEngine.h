@@ -1,6 +1,7 @@
 #pragma once
 
 #include "StringVoice.h"
+#include "SampleVoice.h"
 #include "GuitarModels.h"
 #include "model/Song.h"
 #include <juce_audio_basics/juce_audio_basics.h>
@@ -22,6 +23,7 @@ struct EngineParams
     float humanize = 0.3f;   // timing / velocity looseness 0..1
     int   guitar   = 0;      // index into models::all()
     int   pickup   = 0;      // switch position of that guitar (0 = bridge)
+    bool  sampled  = true;   // recorded notes (true) or the pure physical model (false)
 };
 
 /** A plain biquad (transposed direct form II). */
@@ -110,7 +112,9 @@ private:
 
     struct StringState
     {
-        StringVoice voice;
+        StringVoice voice;       // the physical model (also makes the pick / release / slide noises)
+        SampleString sampler;    // recorded notes
+        float  frettedRatio = 1.0f;
         bool   held = false;
         int    fret = 0;
         float  baseMidi = 40, harmonicMult = 1;
@@ -136,6 +140,7 @@ private:
     void releaseAll (bool patternOnly);
     void addEvent (const PlayEvent&);
     float pitchOffset (StringState&);
+    static float stringLevel (const StringState& s) noexcept { return juce::jmax (s.voice.getLevel(), s.sampler.getLevel()); }
 
     double sr = 44100.0;
     std::array<StringState, kNumStrings> strings;
@@ -153,6 +158,10 @@ private:
     std::array<Biquad, 4> bodyModes {};      // semi-hollow air / top resonances
     float bodyLevel = 0.0f, outputGain = 1.0f;
     int scrapeCountdown = 0;
+
+    // --- recorded notes
+    juce::SharedResourcePointer<SampleLibrary> library;
+    Biquad sourceInverse;                    // undoes the recording guitar's pickup resonance
     juce::Random rng;
 };
 } // namespace fp

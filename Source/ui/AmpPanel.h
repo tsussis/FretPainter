@@ -24,9 +24,10 @@ private:
     void rebuildPickupList();
 
     FretPainterProcessor& processor;
-    juce::ComboBox guitarBox, pickupBox;
-    juce::Label guitarLabel { {}, "Guitar" }, pickupLabel { {}, "Pickup" };
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> guitarAttachment;
+    juce::ComboBox soundBox, guitarBox, pickupBox;
+    juce::Label soundLabel { {}, "Sound" }, guitarLabel { {}, "Guitar" }, pickupLabel { {}, "Pickup" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> soundAttachment, guitarAttachment;
+    static constexpr float kGuitarCells = 4.4f;   // width of the Sound / Guitar / Pickup area, in knob widths
     int shownGuitar = -1, shownPickup = -1;
 };
 } // namespace fp

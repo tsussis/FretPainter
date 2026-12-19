@@ -12,6 +12,16 @@ static void setParam (FretPainterProcessor& proc, const char* id, float plainVal
     p->setValueNotifyingHost (p->convertTo0to1 (plainValue));
 }
 
+static int gSound = 0;   // 0 = sampled, 1 = modelled (--model)
+
+/** Offline renders must not start before the recorded notes are decoded. */
+static void prepareSound (FretPainterProcessor& proc)
+{
+    setParam (proc, "sound", (float) gSound);
+    juce::SharedResourcePointer<fp::SampleLibrary> lib;
+    lib->waitUntilReady();
+}
+
 static int writeWav (const juce::File& file, const juce::AudioBuffer<float>& out, double sr)
 {
     file.deleteFile();
@@ -33,6 +43,7 @@ static int renderNotes (const juce::File& file, int guitar, int pickup, const ju
     setParam (proc, "gain", 0.0f); setParam (proc, "echo", 0.0f); setParam (proc, "reverb", 0.0f);
     setParam (proc, "bass", 5.0f); setParam (proc, "mids", 5.0f); setParam (proc, "treble", 5.0f);
     setParam (proc, "humanize", 0.0f);
+    prepareSound (proc);
     proc.setPlayConfigDetails (0, 2, sr, block);
     proc.prepareToPlay (sr, block);
 
@@ -63,6 +74,7 @@ static int renderWav (const juce::File& file, double seconds, int guitar = -1, i
     FretPainterProcessor proc;
     if (guitar >= 0) setParam (proc, "guitar", (float) guitar);
     if (pickup >= 0) setParam (proc, "pickup", (float) pickup);
+    prepareSound (proc);
     const double sr = 48000.0;
     const int block = 256;
     proc.setPlayConfigDetails (0, 2, sr, block);
@@ -186,6 +198,7 @@ int main (int argc, char** argv)
 {
     juce::StringArray args;
     for (int i = 1; i < argc; ++i) args.add (argv[i]);
+    if (args.contains ("--model")) { gSound = 1; args.removeString ("--model"); }
     if (args.size() >= 1 && args[0] == "--selftest")
         return selfTest();
     if (args.size() >= 2 && args[0] == "--screenshot")
@@ -196,6 +209,6 @@ int main (int argc, char** argv)
     if (args.size() >= 1)
         return renderWav (juce::File::getCurrentWorkingDirectory().getChildFile (args[0]), args.size() > 1 ? args[1].getDoubleValue() : 10.0,
                           args.size() > 2 ? args[2].getIntValue() : -1, args.size() > 3 ? args[3].getIntValue() : -1);
-    std::puts ("usage: FretPainterRender out.wav [seconds [guitar pickup]] | --notes out.wav guitar pickup midiNote... | --screenshot out.png [solo|strum|playing]");
+    std::puts ("usage: FretPainterRender [--model] out.wav [seconds [guitar pickup]] | --notes out.wav guitar pickup midiNote... | --screenshot out.png [solo|strum|playing]");
     return 1;
 }

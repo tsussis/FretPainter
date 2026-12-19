@@ -36,6 +36,12 @@ AmpPanel::AmpPanel (FretPainterProcessor& p) : processor (p)
         k->attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (p.apvts, d.id, k->slider);
     }
 
+    addAndMakeVisible (soundBox);
+    soundBox.addItemList ({ "Sampled", "Modelled" }, 1);
+    soundBox.setTooltip ("Sampled: real recorded guitar notes, re-voiced for the guitar and pickup you choose.\n"
+                         "Modelled: a pure physical model of the strings (lighter on memory, very smooth bends).");
+    soundAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (p.apvts, "sound", soundBox);
+
     addAndMakeVisible (guitarBox);
     for (auto& m : models::all()) guitarBox.addItem (m.name, guitarBox.getNumItems() + 1);
     guitarAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (p.apvts, "guitar", guitarBox);
@@ -56,7 +62,7 @@ AmpPanel::AmpPanel (FretPainterProcessor& p) : processor (p)
         }
     };
 
-    for (auto* l : { &guitarLabel, &pickupLabel })
+    for (auto* l : { &soundLabel, &guitarLabel, &pickupLabel })
     {
         addAndMakeVisible (*l);
         l->setFont (theme::font (12.0f, true));
@@ -109,7 +115,7 @@ void AmpPanel::paint (juce::Graphics& g)
     g.drawText ("AMP", 14, 8, 60, 14, juce::Justification::centredLeft);
     g.setColour (theme::textDim);
     // divider between amp and guitar sections (7 amp knobs, then the guitar controls)
-    const float w = (float) (getWidth() - 24) / ((float) knobs.size() + 3.1f);
+    const float w = (float) (getWidth() - 24) / ((float) knobs.size() + kGuitarCells);
     const int x = 12 + (int) (7.0f * w);
     g.drawText ("GUITAR", x + 6, 8, 80, 14, juce::Justification::centredLeft);
 
@@ -121,7 +127,7 @@ void AmpPanel::resized()
 {
     auto r = getLocalBounds().reduced (12, 6);
     r.removeFromTop (16);
-    const int w = (int) ((float) r.getWidth() / ((float) knobs.size() + 3.1f));
+    const int w = (int) ((float) r.getWidth() / ((float) knobs.size() + kGuitarCells));
     for (int i = 0; i < knobs.size(); ++i)
     {
         auto cell = r.removeFromLeft (w);
@@ -129,6 +135,9 @@ void AmpPanel::resized()
         k->label.setBounds (cell.removeFromBottom (16));
         k->slider.setBounds (cell.withSizeKeepingCentre (juce::jmin (cell.getWidth(), cell.getHeight()), cell.getHeight()));
     }
+    auto soundCell = r.removeFromLeft (r.getWidth() * 27 / 100);
+    soundLabel.setBounds (soundCell.removeFromBottom (16));
+    soundBox.setBounds (soundCell.withSizeKeepingCentre (soundCell.getWidth() - 8, 26));
     auto guitarCell = r.removeFromLeft (r.getWidth() * 55 / 100);
     guitarLabel.setBounds (guitarCell.removeFromBottom (16));
     guitarBox.setBounds (guitarCell.withSizeKeepingCentre (guitarCell.getWidth() - 8, 26));

@@ -69,6 +69,7 @@ FretPainterProcessor::FretPainterProcessor()
     pMaster   = apvts.getRawParameterValue ("master");
     pPickup   = apvts.getRawParameterValue ("pickup");
     pGuitar   = apvts.getRawParameterValue ("guitar");
+    pSound    = apvts.getRawParameterValue ("sound");
     pTone     = apvts.getRawParameterValue ("tone");
     pHumanize = apvts.getRawParameterValue ("humanize");
     pSustain  = apvts.getRawParameterValue ("sustain");
@@ -103,6 +104,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout FretPainterProcessor::create
     // The meaning of each switch position depends on the guitar (5-way vs 3-way); 1 is always the bridge.
     l.add (std::make_unique<AudioParameterChoice> (ParameterID { "pickup", 2 }, "Pickup",
                                                    StringArray { "Position 1", "Position 2", "Position 3", "Position 4", "Position 5" }, 0));
+    // Sampled = recorded notes re-voiced for the chosen guitar; Modelled = pure physical model
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "sound", 1 }, "Sound", StringArray { "Sampled", "Modelled" }, 0));
     l.add (std::make_unique<AudioParameterFloat> (ParameterID { "tone", 1 }, "Pick Tone", NormalisableRange<float> (0.0f, 1.0f), 0.6f));
     l.add (std::make_unique<AudioParameterFloat> (ParameterID { "humanize", 1 }, "Humanize", NormalisableRange<float> (0.0f, 1.0f), 0.3f));
     l.add (std::make_unique<AudioParameterFloat> (ParameterID { "sustain", 1 }, "Sustain", NormalisableRange<float> (0.0f, 1.0f), 0.55f));
@@ -168,6 +171,7 @@ void FretPainterProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     ep.humanize = pHumanize->load();
     ep.pickup   = (int) pPickup->load();
     ep.guitar   = (int) pGuitar->load();
+    ep.sampled  = pSound->load() < 0.5f;
 
     engine.process (buffer.getWritePointer (0), n, *audioSong, ts, ep, midi, auditionQueue);
 
