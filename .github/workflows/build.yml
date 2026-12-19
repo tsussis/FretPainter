@@ -1,0 +1,87 @@
+# GitHub Actions: every time code is pushed, GitHub's own computers build the
+# plugin for Windows, macOS and Linux. The finished plugins appear under the
+# "Actions" tab -> click a run -> "Artifacts" at the bottom of the page.
+# Pushing a tag like v0.1.0 also publishes them as a downloadable Release.
+name: Build
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+            targets: FretPainter_VST3 FretPainter_Standalone
+          - name: macOS
+            os: macos-latest
+            targets: FretPainter_VST3 FretPainter_AU FretPainter_Standalone
+          - name: Linux
+            os: ubuntu-24.04
+            targets: FretPainter_VST3 FretPainter_Standalone
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libx11-dev libxrandr-dev libxinerama-dev \
+            libxcursor-dev libxcomposite-dev libfreetype-dev libfontconfig1-dev libgl1-mesa-dev ninja-build
+
+      - name: Configure
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" == "Linux" ]; then GEN="-G Ninja"; else GEN=""; fi
+          cmake -S . -B build $GEN -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        shell: bash
+        run: cmake --build build --config Release --parallel 4 --target ${{ matrix.targets }}
+
+      - name: Validate with pluginval (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y xvfb
+          curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Linux.zip
+          unzip -q pluginval.zip
+          xvfb-run -a ./pluginval --strictness-level 7 --validate-in-process --timeout-ms 300000 \
+            build/FretPainter_artefacts/Release/VST3/FretPainter.vst3
+
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p dist
+          ART=build/FretPainter_artefacts/Release
+          cp -R "$ART/VST3/FretPainter.vst3" dist/
+          if [ -d "$ART/AU/FretPainter.component" ]; then cp -R "$ART/AU/FretPainter.component" dist/; fi
+          if [ -d "$ART/Standalone/FretPainter.app" ]; then cp -R "$ART/Standalone/FretPainter.app" dist/; fi
+          if [ -f "$ART/Standalone/FretPainter.exe" ]; then cp "$ART/Standalone/FretPainter.exe" dist/; fi
+          if [ -f "$ART/Standalone/FretPainter" ]; then cp "$ART/Standalone/FretPainter" dist/; fi
+          cp docs/INSTALL.md dist/INSTALL.md
+          cd dist && cmake -E tar cf ../FretPainter-${{ matrix.name }}.zip --format=zip .
+
+      - name: Upload build
+        uses: actions/upload-artifact@v4
+        with:
+          name: FretPainter-${{ matrix.name }}
+          path: FretPainter-${{ matrix.name }}.zip
+
+      - name: Publish release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: FretPainter-${{ matrix.name }}.zip

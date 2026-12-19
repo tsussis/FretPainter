@@ -1,0 +1,12 @@
+# build output (CMake puts everything here; it can always be rebuilt)
+build/
+cmake-build-*/
+out/
+
+# editor / OS clutter
+.vs/
+.vscode/
+.idea/
+*.user
+.DS_Store
+Thumbs.db
