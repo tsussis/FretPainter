@@ -42,7 +42,8 @@ The top half shows everything as guitar tab, with bend arrows, vibrato squiggles
 ### Playback
 * Inside a DAW the pattern follows the DAW's transport and tempo, and loops every 1–16 bars.
 * You can also **play it live from a MIDI keyboard**: notes go to the string a guitarist would use, the pitch wheel bends, and the mod wheel adds vibrato.
-* Amp section: Gain, Bass, Mids, Treble, Echo (tempo-synced), Reverb, Master, plus pickup choice, pick tone, sustain and **Humanize** (tiny timing and velocity variations so it doesn't sound robotic). All knobs can be automated from the DAW.
+* Amp section: Gain, Bass, Mids, Treble, Echo (tempo-synced), Reverb, Master, plus pick tone, sustain and **Humanize** (tiny timing and velocity variations so it doesn't sound robotic). All knobs can be automated from the DAW.
+* **Guitar** and **Pickup** menus: choose one of four modelled electric guitars and its pickup-selector position (see below).
 
 ![Playing](docs/images/playing.png)
 
@@ -64,6 +65,26 @@ The top half shows everything as guitar tab, with bend arrows, vibrato squiggles
 ## How the sound works
 
 There are no samples. Each of the six strings is a **physical model** (an extended Karplus-Strong string). A short "pick" burst travels around a tuned delay line, losing high frequencies each pass the way a real string does. Bends, slides and vibrato change the string's length while it vibrates, so they glide naturally instead of re-triggering, and hammer-ons keep the string ringing. The signal then goes through a modelled pickup, a tube-style drive stage (oversampled), a 3-band tone stack, a speaker-cabinet filter, echo and reverb.
+
+### The guitars
+
+Each guitar is built from the measurements of a classic instrument: scale length, where each pickup coil sits under each string, and pickup electronics (coil inductance, resistance and capacitance, volume and tone pots, cable). Hover over the Guitar menu to see a description.
+
+| Guitar | Modelled on | Pickup switch | Character |
+|---|---|---|---|
+| **S-Style '62** | early-'60s three-single-coil solid body, 25.5" scale | 5-way: Bridge, Bridge+Mid, Middle, Mid+Neck, Neck | glassy, bright; positions 2 and 4 give the hollow "quack" |
+| **Single-Cut '59** | late-'50s carved-top dual-humbucker solid body, 24.75" scale | Bridge, Both, Neck | thick, warm, long sustain |
+| **T-Style '52** | early-'50s slab body with a slanted bridge pickup on a steel plate, 25.5" scale | Bridge, Both, Neck | twangy, cutting bridge; dark, round neck |
+| **Semi-Hollow '63** | early-'60s thinline semi-hollow with humbuckers, 24.75" scale | Bridge, Both, Neck | warm and airy, with body resonance |
+
+The generic names are deliberate: guitar shapes and model names are trademarks, so FretPainter describes the style instead of using brand names.
+
+What is modelled for each guitar:
+* **Pickup position and coil layout.** A pickup hears the string as a "comb filter" set by its distance from the bridge, so the neck pickup is round and the bridge pickup is thin and bright. Humbuckers use two coils about 18 mm apart, and slanted pickups sit at a different spot under each string. All of this is recalculated as you move up the neck.
+* **Pickup electronics.** Inductance, resistance and capacitance, plus the pots, cable and amp input, set the resonant peak that gives each pickup its voice.
+* **Strings.** Real strings are slightly stiff, so their overtones are a little sharp; the stiffness grows as you fret higher. Each string vibrates in two directions at slightly different pitches, which gives the slow shimmer of a real note. A hard pick starts a note a few cents sharp, and it settles.
+* **Neck and body.** Sustain and tone differ per guitar, and each neck has a "dead spot" where notes die faster. The semi-hollow adds body resonances.
+* **Noises.** Pick attack, fret-hand release thumps, and the scrape of a finger sliding on a wound string.
 
 > Honest note: physical modelling gives very expressive bends and legato, but it isn't yet as realistic as a multi-gigabyte sampled library. The engine is built so a sampled string layer can be added later without changing anything you've written (see roadmap).
 

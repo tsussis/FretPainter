@@ -68,6 +68,7 @@ FretPainterProcessor::FretPainterProcessor()
     pReverb   = apvts.getRawParameterValue ("reverb");
     pMaster   = apvts.getRawParameterValue ("master");
     pPickup   = apvts.getRawParameterValue ("pickup");
+    pGuitar   = apvts.getRawParameterValue ("guitar");
     pTone     = apvts.getRawParameterValue ("tone");
     pHumanize = apvts.getRawParameterValue ("humanize");
     pSustain  = apvts.getRawParameterValue ("sustain");
@@ -96,8 +97,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout FretPainterProcessor::create
     l.add (std::make_unique<AudioParameterFloat> (ParameterID { "master", 1 }, "Master",
                                                   NormalisableRange<float> (-36.0f, 6.0f, 0.1f), -4.0f,
                                                   AudioParameterFloatAttributes().withLabel ("dB")));
-    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "pickup", 1 }, "Pickup",
-                                                   StringArray { "Neck", "Middle", "Bridge" }, 2));
+    StringArray guitarNames;
+    for (auto& m : fp::models::all()) guitarNames.add (m.name);
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "guitar", 1 }, "Guitar", guitarNames, 0));
+    // The meaning of each switch position depends on the guitar (5-way vs 3-way); 1 is always the bridge.
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "pickup", 2 }, "Pickup",
+                                                   StringArray { "Position 1", "Position 2", "Position 3", "Position 4", "Position 5" }, 0));
     l.add (std::make_unique<AudioParameterFloat> (ParameterID { "tone", 1 }, "Pick Tone", NormalisableRange<float> (0.0f, 1.0f), 0.6f));
     l.add (std::make_unique<AudioParameterFloat> (ParameterID { "humanize", 1 }, "Humanize", NormalisableRange<float> (0.0f, 1.0f), 0.3f));
     l.add (std::make_unique<AudioParameterFloat> (ParameterID { "sustain", 1 }, "Sustain", NormalisableRange<float> (0.0f, 1.0f), 0.55f));
@@ -162,6 +167,7 @@ void FretPainterProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     ep.sustain  = pSustain->load();
     ep.humanize = pHumanize->load();
     ep.pickup   = (int) pPickup->load();
+    ep.guitar   = (int) pGuitar->load();
 
     engine.process (buffer.getWritePointer (0), n, *audioSong, ts, ep, midi, auditionQueue);
 

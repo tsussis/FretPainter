@@ -38,6 +38,9 @@ void GuitarEngine::prepare (double sampleRate, int)
     }
     pending.clear();
     pending.reserve (2048);
+    configuredGuitar = configuredPickup = -1;
+    pickupCircuit.reset();
+    for (auto& b : bodyModes) b.reset();
     clock = 0;
     wasPlaying = false;
     for (int i = 0; i < kNumStrings; ++i)
@@ -55,8 +58,11 @@ void GuitarEngine::addEvent (const PlayEvent& e)
     pending.insert (it, e);
 }
 
-void GuitarEngine::releaseString (StringState& s)
+void GuitarEngine::releaseString (StringState& s, bool withNoise)
 {
+    // the fretting finger lifting off makes a faint thump / squeak
+    if (withNoise && s.held && ! s.palmMuted && s.voice.getLevel() > 0.002f)
+        s.voice.addNoise (0.004f + 0.004f * rng.nextFloat(), 600.0f + 700.0f * rng.nextFloat(), 0.03f);
     s.held = false;
     s.midiNote = -1;
     // finger lifts off: the string is damped quickly but not instantly
@@ -67,13 +73,134 @@ void GuitarEngine::releaseAll (bool patternOnly)
 {
     for (auto& s : strings)
         if (! patternOnly || s.source == Source::Pattern)
-            releaseString (s);
+            releaseString (s, false);
 
     if (patternOnly)
         pending.erase (std::remove_if (pending.begin(), pending.end(),
                                        [] (auto& e) { return e.source == Source::Pattern; }), pending.end());
     else
         pending.clear();
+}
+
+void GuitarEngine::configureGuitar (int guitarIndex, int pickupIndex)
+{
+    configuredGuitar = guitarIndex;
+    configuredPickup = pickupIndex;
+    const auto& m = models::get (guitarIndex);
+    const auto& sw = m.switchPositions[(size_t) juce::jlimit (0, m.numSwitchPositions - 1, pickupIndex)];
+
+    // --- which coils are on, and where they sit along each string
+    int numActive = 0;
+    for (int p = 0; p < 3; ++p) if (sw.on[(size_t) p] && m.pickups[(size_t) p].present) ++numActive;
+    numActive = juce::jmax (1, numActive);
+
+    float invL = 0, invR = 0, capPf = m.cablePf, invLoad = 1.0f / 1.0e6f, sumL = 0;   // amp input = 1 Mohm
+    bool anyTone = false;
+    for (int str = 0; str < kNumStrings; ++str)
+    {
+        auto& taps = stringTaps[(size_t) str];
+        taps.count = 0;
+        const float across = (float) str / (float) (kNumStrings - 1);   // 0 = low E, 1 = high E
+        for (int p = 0; p < 3; ++p)
+        {
+            const auto& pu = m.pickups[(size_t) p];
+            if (! sw.on[(size_t) p] || ! pu.present) continue;
+            for (int c = 0; c < pu.numCoils && taps.count < StringVoice::PickupTaps::maxTaps; ++c)
+            {
+                const auto& coil = pu.coils[(size_t) c];
+                const float d = coil.bassMm + (coil.trebleMm - coil.bassMm) * across;
+                taps.position[(size_t) taps.count] = d / m.scaleMm;
+                taps.weight[(size_t) taps.count]   = 1.0f / (float) (pu.numCoils * numActive);
+                ++taps.count;
+            }
+        }
+
+        // A pickup near the bridge hears less of the fundamental but more of the upper
+        // partials, so with a bright pick burst it comes out louder overall. On a real
+        // guitar the neck pickup sounds a touch fuller and louder, so we balance the
+        // positions to within a couple of dB with a gentle tilt towards the neck.
+        float re = 0, im = 0;
+        for (int t = 0; t < taps.count; ++t)
+        {
+            const float ph = juce::MathConstants<float>::twoPi * taps.position[(size_t) t];
+            re += taps.weight[(size_t) t] * (1.0f - std::cos (ph));
+            im += taps.weight[(size_t) t] * std::sin (ph);
+        }
+        const float fundamental = std::sqrt (re * re + im * im);
+        const float makeup = std::pow (juce::jmax (0.15f, fundamental), 0.12f);
+        for (int t = 0; t < taps.count; ++t) taps.weight[(size_t) t] *= makeup;
+
+        strings[(size_t) str].voice.setPickup (taps);
+    }
+
+    // --- the electrical circuit: active pickups in parallel, loaded by pots, cable and amp
+    for (int p = 0; p < 3; ++p)
+    {
+        const auto& pu = m.pickups[(size_t) p];
+        if (! sw.on[(size_t) p] || ! pu.present) continue;
+        invL += 1.0f / pu.inductanceH;
+        invR += 1.0f / pu.resistanceOhm;
+        sumL += pu.inductanceH;
+        capPf += pu.capacitancePf;
+        if (pu.eddyOhm > 0) invLoad += 1.0f / pu.eddyOhm;
+        if (m.controlsPerPickup)
+        {
+            invLoad += 1.0f / m.volumePotOhm;
+            if (pu.hasTone) invLoad += 1.0f / m.tonePotOhm;
+        }
+        anyTone = anyTone || pu.hasTone;
+    }
+    if (! m.controlsPerPickup)
+    {
+        invLoad += 1.0f / m.volumePotOhm;
+        if (anyTone) invLoad += 1.0f / m.tonePotOhm;
+    }
+
+    const double L = 1.0 / juce::jmax (1.0e-3f, invL);
+    const double R = 1.0 / juce::jmax (1.0e-9f, invR);
+    const double C = capPf * 1.0e-12;
+    const double Rl = 1.0 / invLoad;
+    // H(s) = 1 / (L C s^2 + (L/Rl + R C) s + 1 + R/Rl), normalised to unity gain at DC
+    const double A2 = L * C, A1 = L / Rl + R * C, A0 = 1.0 + R / Rl;
+    const double w0 = std::sqrt (A0 / A2);
+    const double K = w0 / std::tan (juce::jmin (3.0, w0 / (2.0 * sr)));   // pre-warp at the resonance
+    const double d0 = A2 * K * K + A1 * K + A0;
+    pickupCircuit.b0 = (float) (A0 / d0);
+    pickupCircuit.b1 = (float) (2.0 * A0 / d0);
+    pickupCircuit.b2 = (float) (A0 / d0);
+    pickupCircuit.a1 = (float) (2.0 * (A0 - A2 * K * K) / d0);
+    pickupCircuit.a2 = (float) ((A2 * K * K - A1 * K + A0) / d0);
+
+    // Higher-inductance pickups (humbuckers, Tele bridge) have more turns of wire and more output.
+    outputGain = std::sqrt ((sumL / (float) numActive) / 2.4f);
+
+    // --- semi-hollow body resonances
+    bodyLevel = m.bodyLevel;
+    for (size_t k = 0; k < bodyModes.size(); ++k)
+    {
+        auto& b = bodyModes[k];
+        const float f = m.bodyModesHz[k];
+        if (f <= 0) { b = {}; continue; }
+        const float w = juce::MathConstants<float>::twoPi * f / (float) sr;
+        const float alpha = std::sin (w) / (2.0f * 18.0f);
+        const float a0 = 1.0f + alpha;
+        b.b0 = alpha / a0; b.b1 = 0; b.b2 = -alpha / a0;
+        b.a1 = -2.0f * std::cos (w) / a0; b.a2 = (1.0f - alpha) / a0;
+        b.reset();
+    }
+}
+
+float GuitarEngine::processOutput (float x) noexcept
+{
+    float y = pickupCircuit.process (x);
+    if (bodyLevel > 0.0f)
+    {
+        float body = 0.0f;
+        for (size_t k = 0; k < bodyModes.size(); ++k)
+            body += bodyModes[k].process (x) * (1.0f - 0.18f * (float) k);
+        y += bodyLevel * body;
+    }
+    return y * outputGain;
 }
 
 void GuitarEngine::schedulePattern (const Song& song, const TransportState& t, const EngineParams& p, int numSamples)
@@ -267,14 +394,17 @@ void GuitarEngine::fire (const PlayEvent& e, const Song& song)
 
     const bool ringing = s.held || s.voice.getLevel() > 0.003f;
     const bool legato = e.legato && ringing;
+    const auto& model = models::get (p.guitar);
 
     s.fret = e.fret;
     s.harmonicMult = 1.0f;
+    s.naturalHarmonic = false;
+    s.palmMuted = e.palmMute;
     s.baseMidi = (float) song.midiNoteFor (e.string, e.fret);
     if (e.harmonic)
     {
         const float mult = naturalHarmonicMultiple (e.fret);
-        if (mult > 0) { s.baseMidi = (float) song.tuning[(size_t) e.string]; s.harmonicMult = mult; }
+        if (mult > 0) { s.baseMidi = (float) song.tuning[(size_t) e.string]; s.harmonicMult = mult; s.naturalHarmonic = true; }
         else          { s.harmonicMult = 3.0f; }   // pinch harmonic on a fretted note
     }
 
@@ -294,16 +424,26 @@ void GuitarEngine::fire (const PlayEvent& e, const Song& song)
     // How long a string rings: low strings and low frets ring longest.
     const float fretFactor = 1.0f - 0.45f * (float) e.fret / (float) kNumFrets;
     const float stringFactor = 1.25f - 0.07f * (float) e.string;
-    float t60 = (2.0f + 9.0f * p.sustain) * fretFactor * stringFactor;
-    float damping = 0.08f + (1.0f - p.tone) * 0.4f;
+    float t60 = (2.0f + 9.0f * p.sustain) * fretFactor * stringFactor * model.sustain;
+    float damping = juce::jlimit (0.02f, 0.9f, 0.08f + (1.0f - p.tone) * 0.4f + model.darkness);
     float brightness = p.tone;
+
+    // Neck "dead spots": notes whose pitch matches a neck resonance die early.
+    const float noteHz = midiToHz (s.baseMidi);
+    for (float dead : model.deadSpotHz)
+        if (dead > 0 && std::abs (noteHz / dead - 1.0f) < 0.03f) t60 *= 0.55f;
 
     if (e.palmMute) { t60 = 0.28f; damping = 0.72f; brightness *= 0.55f; }
     if (e.harmonic) { brightness = 0.08f; damping = 0.05f; t60 *= 1.2f; }
     if (e.dead)     { t60 = 0.035f; damping = 0.85f; brightness = 0.5f; }
 
-    static constexpr float pickupPositions[] { 0.25f, 0.17f, 0.085f };
-    s.voice.setPickup (pickupPositions[juce::jlimit (0, 2, p.pickup)], 0.85f);
+    // The string's stiffness rises as the fretted length gets shorter (B ~ 1 / length^2).
+    StringVoice::Material mat;
+    mat.inharmonicity = model.stiffness[(size_t) e.string] * std::exp2 ((float) e.fret / 6.0f);
+    mat.detune = 0.0001f + 0.0003f * rng.nextFloat();
+    s.voice.setMaterial (mat);
+    s.currentSlide = s.lastSlide = 0.0f;
+    s.voice.setFrettedRatio (s.naturalHarmonic ? 1.0f : std::exp2 (-(float) e.fret / 12.0f));
 
     StringVoice::Pluck pl;
     pl.frequency    = midiToHz (s.baseMidi + pitchOffset (s)) * s.harmonicMult;
@@ -314,7 +454,16 @@ void GuitarEngine::fire (const PlayEvent& e, const Song& song)
     pl.damping      = damping;
     pl.amount       = legato ? 0.18f : 1.0f;
     pl.keepRinging  = legato;
+    // a hard pick stretches the string: it starts a little sharp and settles
+    pl.glideCents   = (legato || e.dead) ? 0.0f
+                    : model.tensionGlide * e.velocity * e.velocity * (1.0f - 0.1f * (float) e.string);
     s.voice.pluck (pl, rng);
+
+    // the pick (or finger) scraping the string as it lets go
+    if (e.dead)        s.voice.addNoise (0.05f * e.velocity, 1400.0f, 0.012f);
+    else if (legato)   s.voice.addNoise (0.006f, 900.0f, 0.008f);
+    else               s.voice.addNoise ((0.012f + 0.03f * brightness) * e.velocity,
+                                         2200.0f + 3500.0f * brightness * rng.nextFloat(), 0.004f);
 }
 
 float GuitarEngine::pitchOffset (StringState& s)
@@ -353,6 +502,7 @@ float GuitarEngine::pitchOffset (StringState& s)
         // fingers bump over the frets, so a slide is part smooth, part stepped
         slide = juce::jmap (0.5f, semis, std::round (semis));
     }
+    s.currentSlide = slide;
 
     // Guitar vibrato mostly pushes pitch up from the note (or down from a bend).
     const float vibDepth = juce::jmax (s.vibrato, s.source == Source::Live ? modWheel : 0.0f);
@@ -376,6 +526,8 @@ void GuitarEngine::process (float* out, int numSamples, const Song& song, const 
                             const EngineParams& params, const juce::MidiBuffer& midi, AuditionQueue& audition)
 {
     currentParams = params;
+    if (params.guitar != configuredGuitar || params.pickup != configuredPickup)
+        configureGuitar (params.guitar, params.pickup);
     samplesPerBeat = sr * 60.0 / juce::jlimit (20.0, 400.0, transport.bpm);
 
     handleAudition (audition, song);
@@ -389,6 +541,8 @@ void GuitarEngine::process (float* out, int numSamples, const Song& song, const 
             fire (pending[fired++], song);
 
         float sum = 0.0f;
+        const bool updateScrape = --scrapeCountdown <= 0;
+        if (updateScrape) scrapeCountdown = 32;
         for (auto& s : strings)
         {
             if (s.held)
@@ -403,9 +557,20 @@ void GuitarEngine::process (float* out, int numSamples, const Song& song, const 
             if (s.displayHold > 0) --s.displayHold;
 
             s.voice.setFrequency (midiToHz (s.baseMidi + pitchOffset (s)) * s.harmonicMult);
-            sum += s.voice.process();
+            if (updateScrape)
+            {
+                // sliding along a wound string: a whistle whose pitch follows the slide speed
+                const float speed = std::abs (s.currentSlide - s.lastSlide) * (float) sr / 32.0f;   // semitones / s
+                s.lastSlide = s.currentSlide;
+                const bool wound = (&s - strings.data()) <= 2;
+                const float amount = s.held ? juce::jmin (0.02f, speed * 0.0012f) * (wound ? 1.0f : 0.25f) : 0.0f;
+                s.voice.setScrape (amount, 300.0f + 100.0f * speed);
+                if (! s.naturalHarmonic)
+                    s.voice.setFrettedRatio (std::exp2 (-((float) s.fret + s.currentSlide) / 12.0f));
+            }
+            sum += s.voice.process (rng);
         }
-        out[i] = sum * 0.45f;
+        out[i] = processOutput (sum * 0.45f);
         ++clock;
     }
     pending.erase (pending.begin(), pending.begin() + (std::ptrdiff_t) fired);

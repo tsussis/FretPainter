@@ -5,7 +5,7 @@
 namespace fp
 {
 /** Amp-style knobs along the bottom, all automatable from the DAW. */
-class AmpPanel : public juce::Component
+class AmpPanel : public juce::Component, private juce::Timer
 {
 public:
     explicit AmpPanel (FretPainterProcessor&);
@@ -20,8 +20,13 @@ private:
         std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
     };
     juce::OwnedArray<Knob> knobs;
-    juce::ComboBox pickupBox;
-    juce::Label pickupLabel { {}, "Pickup" };
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> pickupAttachment;
+    void timerCallback() override;
+    void rebuildPickupList();
+
+    FretPainterProcessor& processor;
+    juce::ComboBox guitarBox, pickupBox;
+    juce::Label guitarLabel { {}, "Guitar" }, pickupLabel { {}, "Pickup" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> guitarAttachment;
+    int shownGuitar = -1, shownPickup = -1;
 };
 } // namespace fp

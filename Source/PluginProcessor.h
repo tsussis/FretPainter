@@ -79,7 +79,7 @@ private:
     std::atomic<double> internalPpq { 0.0 }, internalBpm { 120.0 }, currentBpm { 120.0 };
 
     std::atomic<float>* pGain {}, *pBass {}, *pMids {}, *pTreble {}, *pEcho {}, *pReverb {}, *pMaster {},
-                       *pPickup {}, *pTone {}, *pHumanize {}, *pSustain {};
+                       *pPickup {}, *pGuitar {}, *pTone {}, *pHumanize {}, *pSustain {};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FretPainterProcessor)
 };

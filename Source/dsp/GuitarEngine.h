@@ -1,6 +1,7 @@
 #pragma once
 
 #include "StringVoice.h"
+#include "GuitarModels.h"
 #include "model/Song.h"
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <atomic>
@@ -19,7 +20,22 @@ struct EngineParams
     float tone     = 0.6f;   // pick brightness 0..1
     float sustain  = 0.6f;   // how long strings ring 0..1
     float humanize = 0.3f;   // timing / velocity looseness 0..1
-    int   pickup   = 2;      // 0 neck, 1 middle, 2 bridge
+    int   guitar   = 0;      // index into models::all()
+    int   pickup   = 0;      // switch position of that guitar (0 = bridge)
+};
+
+/** A plain biquad (transposed direct form II). */
+struct Biquad
+{
+    float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
+    float process (float x) noexcept
+    {
+        const float y = b0 * x + z1;
+        z1 = b1 * x - a1 * y + z2;
+        z2 = b2 * x - a2 * y;
+        return y;
+    }
+    void reset() noexcept { z1 = z2 = 0; }
 };
 
 /** Messages from the editor so you can hear notes while you draw them. */
@@ -105,6 +121,8 @@ private:
         Source source = Source::Pattern;
         int    midiNote = -1;
         float  auditionBend = 0, currentBend = 0;
+        float  currentSlide = 0, lastSlide = 0;
+        bool   naturalHarmonic = false, palmMuted = false;
         int    displayHold = 0;
     };
 
@@ -112,7 +130,9 @@ private:
     void handleMidi (const juce::MidiBuffer&, const Song&);
     void handleAudition (AuditionQueue&, const Song&);
     void fire (const PlayEvent&, const Song&);
-    void releaseString (StringState&);
+    void releaseString (StringState&, bool withNoise = true);
+    void configureGuitar (int guitar, int pickup);
+    float processOutput (float x) noexcept;
     void releaseAll (bool patternOnly);
     void addEvent (const PlayEvent&);
     float pitchOffset (StringState&);
@@ -125,6 +145,14 @@ private:
     bool wasPlaying = false;
     float wheelBend = 0, modWheel = 0, handPosition = 5;
     EngineParams currentParams;
+
+    // --- the guitar being modelled
+    int configuredGuitar = -1, configuredPickup = -1;
+    std::array<StringVoice::PickupTaps, kNumStrings> stringTaps {};
+    Biquad pickupCircuit;                    // pickup coil + cable + pots: a resonant low-pass
+    std::array<Biquad, 4> bodyModes {};      // semi-hollow air / top resonances
+    float bodyLevel = 0.0f, outputGain = 1.0f;
+    int scrapeCountdown = 0;
     juce::Random rng;
 };
 } // namespace fp

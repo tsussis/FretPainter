@@ -20,6 +20,26 @@ xattr -cr ~/Library/Audio/Plug-Ins/Components/FretPainter.component
 ```
 (`~` means your home folder. To see the Library folder in Finder, press Cmd+Shift+G and type `~/Library`.)
 
+### If Logic doesn't list FretPainter
+1. Make sure you copied the plugin itself, not the zip it came in. The download is sometimes a zip inside a zip, so unzip until you see `FretPainter.component`.
+2. If you put it in the system-wide folder (`/Library/...`, with no `~`), clear the warning with `sudo`, which asks for your Mac password:
+```bash
+sudo xattr -cr /Library/Audio/Plug-Ins/Components/FretPainter.component
+```
+3. Make macOS forget its old list of plugins:
+```bash
+killall -9 AudioComponentRegistrar
+```
+4. Check it. The last line should say **AU VALIDATION SUCCEEDED**:
+```bash
+auval -v aumu Frp1 Frpt
+```
+5. Open Logic. If it still isn't there, go to **Logic Pro > Settings > Plug-in Manager**, select FretPainter and click **Reset & Rescan Selection**.
+6. If it still won't load, sign it locally (this only affects your Mac):
+```bash
+sudo codesign --force --deep --sign - /Library/Audio/Plug-Ins/Components/FretPainter.component
+```
+
 ## Linux
 * Copy **FretPainter.vst3** to `~/.vst3/`
 * `FretPainter` is the standalone app (you may need to run `chmod +x FretPainter` first).

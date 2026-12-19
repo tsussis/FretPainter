@@ -3,7 +3,7 @@
 
 namespace fp
 {
-AmpPanel::AmpPanel (FretPainterProcessor& p)
+AmpPanel::AmpPanel (FretPainterProcessor& p) : processor (p)
 {
     struct Def { const char* id; const char* name; const char* tip; };
     const Def defs[] {
@@ -36,14 +36,64 @@ AmpPanel::AmpPanel (FretPainterProcessor& p)
         k->attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (p.apvts, d.id, k->slider);
     }
 
+    addAndMakeVisible (guitarBox);
+    for (auto& m : models::all()) guitarBox.addItem (m.name, guitarBox.getNumItems() + 1);
+    guitarAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (p.apvts, "guitar", guitarBox);
+
+    // The pickup switch has different positions on each guitar, so its list is rebuilt
+    // whenever the guitar changes and it talks to the parameter directly.
     addAndMakeVisible (pickupBox);
-    pickupBox.addItemList ({ "Neck", "Middle", "Bridge" }, 1);
-    pickupBox.setTooltip ("Neck = warm and round, Bridge = bright and biting");
-    pickupAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (p.apvts, "pickup", pickupBox);
-    addAndMakeVisible (pickupLabel);
-    pickupLabel.setFont (theme::font (12.0f, true));
-    pickupLabel.setColour (juce::Label::textColourId, theme::textDim);
-    pickupLabel.setJustificationType (juce::Justification::centred);
+    pickupBox.onChange = [this]
+    {
+        const int idx = pickupBox.getSelectedItemIndex();
+        if (idx < 0 || idx == shownPickup) return;
+        shownPickup = idx;
+        if (auto* param = processor.apvts.getParameter ("pickup"))
+        {
+            param->beginChangeGesture();
+            param->setValueNotifyingHost (param->convertTo0to1 ((float) idx));
+            param->endChangeGesture();
+        }
+    };
+
+    for (auto* l : { &guitarLabel, &pickupLabel })
+    {
+        addAndMakeVisible (*l);
+        l->setFont (theme::font (12.0f, true));
+        l->setColour (juce::Label::textColourId, theme::textDim);
+        l->setJustificationType (juce::Justification::centred);
+    }
+    timerCallback();
+    startTimerHz (10);
+}
+
+void AmpPanel::rebuildPickupList()
+{
+    const auto& m = models::get (shownGuitar);
+    pickupBox.clear (juce::dontSendNotification);
+    for (int i = 0; i < m.numSwitchPositions; ++i)
+        pickupBox.addItem (m.switchPositions[(size_t) i].label, i + 1);
+    guitarBox.setTooltip (m.description);
+    pickupBox.setTooltip (juce::String ("Pickup switch on the ") + m.name);
+    shownPickup = -1;
+}
+
+void AmpPanel::timerCallback()
+{
+    const int guitar = (int) processor.apvts.getRawParameterValue ("guitar")->load();
+    if (guitar != shownGuitar)
+    {
+        shownGuitar = guitar;
+        rebuildPickupList();
+    }
+    const auto& m = models::get (guitar);
+    const int pickup = juce::jlimit (0, m.numSwitchPositions - 1,
+                                     (int) processor.apvts.getRawParameterValue ("pickup")->load());
+    if (pickup != shownPickup)
+    {
+        shownPickup = pickup;
+        pickupBox.setSelectedItemIndex (pickup, juce::dontSendNotification);
+    }
 }
 
 void AmpPanel::paint (juce::Graphics& g)
@@ -58,10 +108,11 @@ void AmpPanel::paint (juce::Graphics& g)
     g.setColour (theme::accent);
     g.drawText ("AMP", 14, 8, 60, 14, juce::Justification::centredLeft);
     g.setColour (theme::textDim);
-    g.drawText ("GUITAR", 14 + (getWidth() - 24) * 7 / 11 + 4, 8, 80, 14, juce::Justification::centredLeft);
+    // divider between amp and guitar sections (7 amp knobs, then the guitar controls)
+    const float w = (float) (getWidth() - 24) / ((float) knobs.size() + 3.1f);
+    const int x = 12 + (int) (7.0f * w);
+    g.drawText ("GUITAR", x + 6, 8, 80, 14, juce::Justification::centredLeft);
 
-    // divider between amp and guitar sections
-    const int x = 14 + (getWidth() - 24) * 7 / 11;
     g.setColour (theme::outline);
     g.drawVerticalLine (x, 10.0f, (float) getHeight() - 10.0f);
 }
@@ -70,8 +121,7 @@ void AmpPanel::resized()
 {
     auto r = getLocalBounds().reduced (12, 6);
     r.removeFromTop (16);
-    const int total = knobs.size() + 1;
-    const int w = r.getWidth() / total;
+    const int w = (int) ((float) r.getWidth() / ((float) knobs.size() + 3.1f));
     for (int i = 0; i < knobs.size(); ++i)
     {
         auto cell = r.removeFromLeft (w);
@@ -79,8 +129,11 @@ void AmpPanel::resized()
         k->label.setBounds (cell.removeFromBottom (16));
         k->slider.setBounds (cell.withSizeKeepingCentre (juce::jmin (cell.getWidth(), cell.getHeight()), cell.getHeight()));
     }
+    auto guitarCell = r.removeFromLeft (r.getWidth() * 55 / 100);
+    guitarLabel.setBounds (guitarCell.removeFromBottom (16));
+    guitarBox.setBounds (guitarCell.withSizeKeepingCentre (guitarCell.getWidth() - 8, 26));
     auto cell = r;
     pickupLabel.setBounds (cell.removeFromBottom (16));
-    pickupBox.setBounds (cell.withSizeKeepingCentre (juce::jmin (90, cell.getWidth() - 6), 26));
+    pickupBox.setBounds (cell.withSizeKeepingCentre (cell.getWidth() - 8, 26));
 }
 } // namespace fp

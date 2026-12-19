@@ -6,9 +6,63 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 
-static int renderWav (const juce::File& file, double seconds)
+static void setParam (FretPainterProcessor& proc, const char* id, float plainValue)
+{
+    auto* p = proc.apvts.getParameter (id);
+    p->setValueNotifyingHost (p->convertTo0to1 (plainValue));
+}
+
+static int writeWav (const juce::File& file, const juce::AudioBuffer<float>& out, double sr)
+{
+    file.deleteFile();
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (new juce::FileOutputStream (file), sr, (unsigned) out.getNumChannels(), 24, {}, 0));
+    if (w == nullptr) return 1;
+    w->writeFromAudioSampleBuffer (out, 0, out.getNumSamples());
+    return 0;
+}
+
+/** Plays single MIDI notes through a nearly clean amp, for checking the guitar models. */
+static int renderNotes (const juce::File& file, int guitar, int pickup, const juce::StringArray& notes)
 {
     FretPainterProcessor proc;
+    const double sr = 48000.0;
+    const int block = 256;
+    setParam (proc, "guitar", (float) guitar);
+    setParam (proc, "pickup", (float) pickup);
+    setParam (proc, "gain", 0.0f); setParam (proc, "echo", 0.0f); setParam (proc, "reverb", 0.0f);
+    setParam (proc, "bass", 5.0f); setParam (proc, "mids", 5.0f); setParam (proc, "treble", 5.0f);
+    setParam (proc, "humanize", 0.0f);
+    proc.setPlayConfigDetails (0, 2, sr, block);
+    proc.prepareToPlay (sr, block);
+
+    const int perNote = (int) (2.5 * sr);
+    const int total = perNote * notes.size();
+    juce::AudioBuffer<float> out (1, total), buf (2, block);
+    for (int pos = 0, idx = 0; pos < total; pos += block)
+    {
+        juce::MidiBuffer midi;
+        if (pos % perNote < block && idx < notes.size())
+        {
+            midi.addEvent (juce::MidiMessage::noteOn (1, notes[idx].getIntValue(), (juce::uint8) 100), 0);
+            ++idx;
+        }
+        if ((pos + block) % perNote < block)
+            midi.addEvent (juce::MidiMessage::allNotesOff (1), 0);
+        const int n = juce::jmin (block, total - pos);
+        buf.setSize (2, n, false, false, true);
+        proc.processBlock (buf, midi);
+        out.copyFrom (0, pos, buf, 0, 0, n);
+    }
+    std::printf ("wrote %s  peak=%.3f\n", file.getFullPathName().toRawUTF8(), out.getMagnitude (0, total));
+    return writeWav (file, out, sr);
+}
+
+static int renderWav (const juce::File& file, double seconds, int guitar = -1, int pickup = -1)
+{
+    FretPainterProcessor proc;
+    if (guitar >= 0) setParam (proc, "guitar", (float) guitar);
+    if (pickup >= 0) setParam (proc, "pickup", (float) pickup);
     const double sr = 48000.0;
     const int block = 256;
     proc.setPlayConfigDetails (0, 2, sr, block);
@@ -136,8 +190,12 @@ int main (int argc, char** argv)
         return selfTest();
     if (args.size() >= 2 && args[0] == "--screenshot")
         return screenshot (juce::File::getCurrentWorkingDirectory().getChildFile (args[1]), args[2]);
+    if (args.size() >= 4 && args[0] == "--notes")
+        return renderNotes (juce::File::getCurrentWorkingDirectory().getChildFile (args[1]), args[2].getIntValue(), args[3].getIntValue(),
+                            juce::StringArray (args.begin() + 4, args.size() - 4));
     if (args.size() >= 1)
-        return renderWav (juce::File::getCurrentWorkingDirectory().getChildFile (args[0]), args.size() > 1 ? args[1].getDoubleValue() : 10.0);
-    std::puts ("usage: FretPainterRender out.wav [seconds] | --screenshot out.png [solo|strum|playing]");
+        return renderWav (juce::File::getCurrentWorkingDirectory().getChildFile (args[0]), args.size() > 1 ? args[1].getDoubleValue() : 10.0,
+                          args.size() > 2 ? args[2].getIntValue() : -1, args.size() > 3 ? args[3].getIntValue() : -1);
+    std::puts ("usage: FretPainterRender out.wav [seconds [guitar pickup]] | --notes out.wav guitar pickup midiNote... | --screenshot out.png [solo|strum|playing]");
     return 1;
 }
